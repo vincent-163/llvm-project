@@ -22317,10 +22317,15 @@ SDValue RISCVTargetLowering::LowerFormalArguments(
   if (CallConv == CallingConv::GHC)
     CCInfo.AnalyzeFormalArguments(Ins, CC_RISCV_GHC);
   else
-    analyzeInputArgs(MF, CCInfo, Ins, /*IsRet=*/false,
-                     (CallConv == CallingConv::Fast)
-                         ? CC_RISCV_FastCC
-                         : (CallConv == CallingConv::PreserveNone ? CC_RISCV_PreserveNone : CC_RISCV));
+    analyzeInputArgs(
+        MF, CCInfo, Ins, /*IsRet=*/false,
+        (CallConv == CallingConv::Fast)
+            ? CC_RISCV_FastCC
+            : ((CallConv == CallingConv::PreserveNone ||
+                (CallConv == CallingConv::PreserveAll &&
+                 Func.hasFnAttribute("cogbt.pn.carry.publish")))
+                   ? CC_RISCV_PreserveNone
+                   : CC_RISCV));
 
   for (unsigned i = 0, e = ArgLocs.size(), InsIdx = 0; i != e; ++i, ++InsIdx) {
     CCValAssign &VA = ArgLocs[i];
@@ -22541,11 +22546,20 @@ SDValue RISCVTargetLowering::LowerCall(CallLoweringInfo &CLI,
     if (Subtarget.hasStdExtE())
       report_fatal_error("GHC calling convention is not supported on RVE!");
     ArgCCInfo.AnalyzeCallOperands(Outs, CC_RISCV_GHC);
-  } else
+  } else {
+    const Function *DirectCallee =
+        CLI.CB ? CLI.CB->getCalledFunction() : nullptr;
+    bool PreserveAllPNArgs =
+        CallConv == CallingConv::PreserveAll && DirectCallee &&
+        DirectCallee->hasFnAttribute("cogbt.pn.carry.publish");
     analyzeOutputArgs(MF, ArgCCInfo, Outs, /*IsRet=*/false, &CLI,
-                      CallConv == CallingConv::Fast ? CC_RISCV_FastCC
-                    : CallConv == CallingConv::PreserveNone ? CC_RISCV_PreserveNone
-                                                    : CC_RISCV);
+                      CallConv == CallingConv::Fast
+                          ? CC_RISCV_FastCC
+                          : (CallConv == CallingConv::PreserveNone ||
+                                     PreserveAllPNArgs
+                                 ? CC_RISCV_PreserveNone
+                                 : CC_RISCV));
+  }
 
   // Check if it's really possible to do a tail call.
   if (IsTailCall)
